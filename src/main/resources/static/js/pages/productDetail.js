@@ -71,7 +71,7 @@ async function renderProductDetail(params) {
                 🛒 加入购物车
               </button>
               <button class="btn btn-success" onclick="buyNow(${product.id})">
-                ⚡ 立即购买
+                ⚡ 立即下单
               </button>
             </div>
           ` : `
@@ -103,6 +103,7 @@ function changeQuantity(delta) {
 async function addToCartFromDetail(productId) {
   if (!TokenManager.has()) {
     Toast.warning('请先登录');
+    sessionStorage.setItem('loginRedirect', '#' + window.location.hash.slice(1));
     window.location.hash = '#/login';
     return;
   }
@@ -119,11 +120,12 @@ async function addToCartFromDetail(productId) {
 }
 
 /**
- * 立即购买
+ * 立即下单 - 添加商品到购物车后直接跳转购物车结算
  */
 async function buyNow(productId) {
   if (!TokenManager.has()) {
-    Toast.warning('请先登录');
+    Toast.warning('请先登录后下单');
+    sessionStorage.setItem('loginRedirect', '#' + window.location.hash.slice(1));
     window.location.hash = '#/login';
     return;
   }
@@ -131,14 +133,21 @@ async function buyNow(productId) {
   const quantity = parseInt(document.getElementById('buyQuantity').value);
 
   // 先添加到购物车
+  showLoading();
   const addRes = await API.cart.add(productId, quantity);
+  hideLoading();
+
   if (addRes.code !== 200) {
-    Toast.error(addRes.message);
+    Toast.error(addRes.message || '添加失败');
     return;
   }
 
-  // 跳转到购物车页面
-  window.location.hash = '#/cart';
+  Toast.success('已添加，即将跳转下单');
+  updateCartBadge();
+  // 跳转到购物车页面进行结算
+  setTimeout(() => {
+    window.location.hash = '#/cart';
+  }, 500);
 }
 
 // 注册路由

@@ -26,7 +26,9 @@ async function renderCart() {
   }
 
   // 加载购物车数据
+  showLoading();
   const res = await API.cart.get();
+  hideLoading();
 
   if (res.code !== 200) {
     app.innerHTML = `
@@ -114,7 +116,7 @@ async function renderCart() {
             <textarea id="orderRemark" placeholder="选填" rows="2"></textarea>
           </div>
 
-          <button class="btn btn-primary btn-block btn-lg" onclick="handleCreateOrder()">
+          <button id="btnSubmitOrder" class="btn btn-primary btn-block btn-lg" onclick="handleCreateOrder()">
             💳 提交订单
           </button>
         </div>
@@ -169,17 +171,39 @@ async function handleCreateOrder() {
     return;
   }
 
-  const res = await API.orders.create({ address, remark });
+  // 防重复提交：禁用按钮
+  const btn = document.getElementById('btnSubmitOrder');
+  if (!btn) return;
+  const originalText = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '⏳ 提交中...';
+  btn.style.opacity = '0.7';
 
-  if (res.code === 201) {
-    Toast.success('🎉 订单创建成功！');
-    updateCartBadge();
-    // 跳转到订单详情
-    setTimeout(() => {
-      window.location.hash = `#/orders/${res.data.order.id}`;
-    }, 800);
-  } else {
-    Toast.error(res.message || '创建订单失败');
+  try {
+    showLoading();
+    const res = await API.orders.create({ address, remark });
+    hideLoading();
+
+    if (res.code === 200) {
+      Toast.success('🎉 订单创建成功！');
+      updateCartBadge();
+      // 跳转到订单详情
+      setTimeout(() => {
+        window.location.hash = `#/orders/${res.data.order.id}`;
+      }, 800);
+    } else {
+      Toast.error(res.message || '创建订单失败');
+      // 恢复按钮
+      btn.disabled = false;
+      btn.innerHTML = originalText;
+      btn.style.opacity = '1';
+    }
+  } catch (err) {
+    hideLoading();
+    btn.disabled = false;
+    btn.innerHTML = originalText;
+    btn.style.opacity = '1';
+    Toast.error('网络错误，请稍后重试');
   }
 }
 

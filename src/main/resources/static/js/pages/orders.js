@@ -39,7 +39,9 @@ async function renderOrders(params, query) {
     status: query.status || '',
   };
 
+  showLoading();
   const res = await API.orders.list(state);
+  hideLoading();
   const orders = res.code === 200 ? res.data.list : [];
   const pagination = res.code === 200 ? res.data.pagination : { total: 0, page: 1, totalPages: 0 };
 
@@ -133,8 +135,8 @@ async function cancelOrder(orderId) {
   const res = await API.orders.cancel(orderId);
   if (res.code === 200) {
     Toast.success('订单已取消');
-    // 刷新当前页面
-    window.location.reload();
+    // 触发路由重新渲染当前页面
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
   } else {
     Toast.error(res.message);
   }

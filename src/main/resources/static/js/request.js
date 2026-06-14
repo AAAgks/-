@@ -230,6 +230,8 @@ async function request(url, options) {
       // 避免在登录/注册页重复跳转
       var hash = window.location.hash.slice(1);
       if (hash !== '/login' && hash !== '/register') {
+        // 保存来源路径，登录后跳回
+        sessionStorage.setItem('loginRedirect', window.location.hash);
         window.location.hash = '#/login';
       }
     }
@@ -356,6 +358,9 @@ var API = {
     },
     cancel: function (id) {
       return request('/orders/' + id + '/cancel', { method: 'PUT' });
+    },
+    pay: function (id) {
+      return request('/orders/' + id + '/pay', { method: 'PUT' });
     },
   },
 };

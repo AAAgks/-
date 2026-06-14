@@ -115,7 +115,7 @@ async function renderRegister() {
     try {
       const res = await API.auth.register({ username, password, email, phone });
 
-      if (res.code === 201) {
+      if (res.code === 200) {
         Toast.success('注册成功！正在为您自动登录...');
 
         // 自动登录
@@ -125,7 +125,9 @@ async function renderRegister() {
           UserManager.set(loginRes.data.user);
           renderNavbar();
           setTimeout(() => {
-            window.location.hash = '#/';
+            const redirect = sessionStorage.getItem('loginRedirect');
+            sessionStorage.removeItem('loginRedirect');
+            window.location.hash = redirect || '#/';
           }, 500);
         }
       } else {

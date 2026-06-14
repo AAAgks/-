@@ -109,15 +109,14 @@ public class ProductService {
             wrapper.eq(Product::getCategoryId, category);
         }
 
-        // 先查询总数（不带排序和分页）
+        // 先查询总数（不带排序和分页，避免 H2 的 "must be in GROUP BY" 错误）
         long total = productMapper.selectCount(wrapper);
 
-        // 动态排序 + 分页（sortBy 已通过白名单校验，安全拼接）
-        String orderClause = "ORDER BY " + sortBy + " " + (isAsc ? "ASC" : "DESC");
+        // 动态排序 + 分页（白名单已校验，安全拼接）
+        applySortOrder(wrapper, sortBy, isAsc);
         String limitClause = "LIMIT " + pageSize + " OFFSET " + ((pageNum - 1) * pageSize);
-        wrapper.last(orderClause + " " + limitClause);
+        wrapper.last(limitClause);
 
-        // 查询当前页数据
         List<Product> list = productMapper.selectList(wrapper);
 
         // 关联分类名称（批量查询优化，避免 N+1）
@@ -137,6 +136,29 @@ public class ProductService {
         }
 
         return PageResult.of(list, total, pageNum, pageSize);
+    }
+
+    /**
+     * 根据白名单校验后的 sortBy 动态应用排序
+     */
+    private void applySortOrder(LambdaQueryWrapper<Product> wrapper, String sortBy, boolean isAsc) {
+        switch (sortBy) {
+            case "price":
+                wrapper.orderBy(true, isAsc, Product::getPrice);
+                break;
+            case "sales":
+                wrapper.orderBy(true, isAsc, Product::getSales);
+                break;
+            case "created_at":
+                wrapper.orderBy(true, isAsc, Product::getCreatedAt);
+                break;
+            case "name":
+                wrapper.orderBy(true, isAsc, Product::getName);
+                break;
+            default: // "id"
+                wrapper.orderBy(true, isAsc, Product::getId);
+                break;
+        }
     }
 
     /**

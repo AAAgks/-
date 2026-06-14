@@ -23,12 +23,13 @@ async function renderProducts(params, query) {
     pageSize: 12,
   };
 
-  // 加载分类列表
+  // 加载分类列表和商品列表
+  showLoading();
   const catRes = await API.products.categories();
   const categories = catRes.code === 200 ? catRes.data.categories : [];
 
-  // 加载商品列表
   const res = await API.products.list(state);
+  hideLoading();
   const products = res.code === 200 ? res.data.list : [];
   const pagination = res.code === 200 ? res.data.pagination : { total: 0, page: 1, totalPages: 0 };
 

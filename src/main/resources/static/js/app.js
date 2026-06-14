@@ -27,10 +27,12 @@
 
   // 全局加载中状态控制
   window.showLoading = function () {
-    document.getElementById('loading-overlay').classList.remove('hidden');
+    var el = document.getElementById('loading-overlay');
+    if (el) el.classList.remove('hidden');
   };
   window.hideLoading = function () {
-    document.getElementById('loading-overlay').classList.add('hidden');
+    var el = document.getElementById('loading-overlay');
+    if (el) el.classList.add('hidden');
   };
 
   // 全局错误捕获

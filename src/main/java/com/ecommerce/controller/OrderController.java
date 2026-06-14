@@ -54,6 +54,15 @@ public class OrderController {
     }
 
     /**
+     * PUT /api/orders/{id}/pay - 支付订单（模拟）
+     */
+    @PutMapping("/{id}/pay")
+    public Result<Void> payOrder(@PathVariable Long id) {
+        orderService.payOrder(id);
+        return Result.ok(null, "支付成功");
+    }
+
+    /**
      * PUT /api/orders/{id}/cancel - 取消订单
      */
     @PutMapping("/{id}/cancel")

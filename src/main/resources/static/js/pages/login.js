@@ -93,9 +93,11 @@ async function renderLogin() {
         // 重新渲染导航栏（显示用户信息和购物车入口）
         renderNavbar();
 
-        // 跳转到首页
+        // 跳转到来源页面或首页
         setTimeout(() => {
-          window.location.hash = '#/';
+          const redirect = sessionStorage.getItem('loginRedirect');
+          sessionStorage.removeItem('loginRedirect');
+          window.location.hash = redirect || '#/';
         }, 500);
       } else {
         Toast.error(res.message || '登录失败');
