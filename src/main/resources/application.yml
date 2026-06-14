@@ -1,0 +1,73 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ecommerce-platform
+
+  # ============================================================
+  # 数据源配置
+  # 开发环境使用 H2 内嵌数据库（MySQL 兼容模式），零配置启动
+  # 切换到 MySQL：修改 active profile 为 mysql
+  # ============================================================
+  datasource:
+    # H2 模式（默认）
+    url: jdbc:h2:file:./data/ecommerce;MODE=MySQL;DATABASE_TO_LOWER=TRUE;INIT=RUNSCRIPT FROM 'classpath:db/schema.sql'\;RUNSCRIPT FROM 'classpath:db/data.sql'
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+
+  # H2 Web 控制台（开发调试用）
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+  # SQL 初始化
+  sql:
+    init:
+      mode: always
+
+# MyBatis Plus 配置
+mybatis-plus:
+  configuration:
+    # 日志输出（开发环境开启，生产关闭）
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 驼峰命名自动映射
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      # 主键自增策略
+      id-type: auto
+
+# JWT 配置
+jwt:
+  # 密钥（生产环境应使用环境变量或配置中心）
+  secret: ecommerce_jwt_secret_key_2024_must_be_at_least_256_bits_long!!!
+  # Token 过期时间（毫秒），默认 24 小时
+  expiration: 86400000
+
+# 日志级别
+logging:
+  level:
+    com.ecommerce: debug
+    org.springframework.web: info
+
+---
+# ============================================================
+# MySQL 生产环境配置（使用 --spring.profiles.active=mysql 激活）
+# ============================================================
+spring:
+  config:
+    activate:
+      on-profile: mysql
+
+  datasource:
+    url: jdbc:mysql://localhost:3306/ecommerce?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&createDatabaseIfNotExist=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: root
+    password: root
+
+  h2:
+    console:
+      enabled: false

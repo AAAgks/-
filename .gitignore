@@ -1,16 +1,20 @@
-# Dependencies
-node_modules/
-
-# Database
-db/
+# Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
 
 # IDE
-.vscode/
 .idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Data
+data/
 
 # Environment
 .env
@@ -18,4 +22,7 @@ Thumbs.db
 
 # Logs
 *.log
-npm-debug.log*
+
+# Node (legacy)
+node_modules/
+package-lock.json

@@ -1,410 +1,280 @@
-# 电商购物平台 - 技术说明文档
+# 电商购物平台 - 完整技术说明文档
+
+> 整合四大需求的统一成品：Spring Boot 3 后端 + 前端 request.js + JWT 认证 + 订单 CRUD + 远程仓库
 
 ---
 
-## （1）登录验证原理说明
+## 需求一：前端异步请求工具 (request.js) 实现思路
 
-### 1.1 JWT Token 认证流程
+### （1）实现思路
 
-本项目采用 **JWT（JSON Web Token）** 实现无状态用户认证。JWT 是一种基于 JSON 的开放标准（RFC 7519），用于在各方之间安全地传输信息。
+**设计目标**：封装独立、可复用的 HTTP 请求工具，实现商品分页查询和分类筛选。
 
-#### 登录时序图
-
+**架构设计**：
 ```
-┌──────────┐                    ┌──────────────┐                    ┌──────────┐
-│  客户端   │                    │   服务端       │                    │  数据库   │
-│ (Browser) │                    │  (Express)    │                    │ (SQLite)  │
-└─────┬─────┘                    └──────┬───────┘                    └─────┬─────┘
-      │                                 │                                  │
-      │  1. POST /api/auth/login        │                                  │
-      │  { username, password }         │                                  │
-      │ ──────────────────────────────> │                                  │
-      │                                 │                                  │
-      │                                 │  2. SELECT * FROM users          │
-      │                                 │     WHERE username = ?           │
-      │                                 │ ──────────────────────────────> │
-      │                                 │                                  │
-      │                                 │  3. 返回用户记录（含密码哈希）     │
-      │                                 │ <────────────────────────────── │
-      │                                 │                                  │
-      │                                 │  4. bcrypt.compare(password, hash)
-      │                                 │     验证密码是否正确              │
-      │                                 │                                  │
-      │                                 │  5. jwt.sign(payload, secret,    │
-      │                                 │     { expiresIn: '24h' })        │
-      │                                 │     生成 JWT Token               │
-      │                                 │                                  │
-      │  6. 返回 { token, user }        │                                  │
-      │ <────────────────────────────── │                                  │
-      │                                 │                                  │
-      │  7. localStorage.setItem        │                                  │
-      │     ('auth_token', token)       │                                  │
-      │                                 │                                  │
+页面组件 (pages/*.js)
+    ↓ 调用 API.products.list({page, keyword, category, ...})
+API 模块 (request.js 内)
+    ↓ 调用 request(url, options)
+request() 核心函数
+    ↓ 统一处理：Token 注入 → fetch 请求 → 响应解析 → 401 拦截
+Spring Boot 后端
+    ↓ 参数校验 → 动态 SQL → COUNT + LIMIT/OFFSET → JSON 响应
 ```
 
-#### 认证请求流程
+**分页查询原理**：
+- 每次翻页触发**一次独立的 HTTP GET 请求**
+- 请求携带 `page` 和 `pageSize` 参数
+- 后端执行 `SELECT COUNT(*)` 获取总数 + `SELECT ... LIMIT ? OFFSET ?` 获取当前页
+- 前端接收 `{ list, pagination: { total, page, totalPages } }` 后重新渲染
 
-```
-┌──────────┐                    ┌──────────────┐
-│  客户端   │                    │   服务端       │
-│ (Browser) │                    │  (Express)    │
-└─────┬─────┘                    └──────┬───────┘
-      │                                 │
-      │  GET /api/orders                │
-      │  Authorization: Bearer <token>  │
-      │ ──────────────────────────────> │
-      │                                 │
-      │                  ┌──────────────┴──────────────┐
-      │                  │  authMiddleware 中间件        │
-      │                  │                              │
-      │                  │  1. 从 Header 提取 Token      │
-      │                  │  2. 拆分 "Bearer <token>"     │
-      │                  │  3. jwt.verify(token, secret) │
-      │                  │     ├─ 签名验证：防篡改       │
-      │                  │     ├─ 有效期验证：防过期      │
-      │                  │     └─ 解码得到 {userId, ...} │
-      │                  │  4. req.user = decoded        │
-      │                  │  5. next() 放行               │
-      │                  └──────────────┬──────────────┘
-      │                                 │
-      │                                 │  Controller 处理业务
-      │                                 │  req.user.userId 获取用户身份
-      │                                 │
-      │  返回数据                        │
-      │ <────────────────────────────── │
-```
+**分类筛选原理**：
+- 用户选择分类下拉框 → `onchange` 事件触发 `applyFilters()`
+- 收集所有筛选条件（keyword + category + sortBy + order）拼接 URL Query String
+- 发起 GET 请求到 `/api/products?category=1&sortBy=price&order=asc`
+- 后端 `WHERE category_id = ?` 精确筛选
+- 每次切换分类 = 一次独立 HTTP 请求
 
-### 1.2 JWT Token 结构
+**Token 管理**：
+- 登录成功 → `localStorage.setItem('auth_token', token)`
+- 每次请求 → `TokenManager.get()` → 注入 `Authorization: Bearer <token>`
+- Token 过期 → 后端返回 401 → 前端清除 Token → 跳转登录页
 
-JWT 由三部分组成，用 `.` 分隔：
-
-```
-Header.Payload.Signature
-```
-
-**Header（头部）**：指定签名算法
-```json
-{
-  "alg": "HS256",
-  "typ": "JWT"
-}
-```
-
-**Payload（载荷）**：存储用户标识信息
-```json
-{
-  "userId": 1,
-  "username": "testuser",
-  "iat": 1781421066,
-  "exp": 1781507466
-}
-```
-
-**Signature（签名）**：防止篡改的核心
-```
-HMACSHA256(
-  base64UrlEncode(header) + "." + base64UrlEncode(payload),
-  secret
-)
-```
-
-### 1.3 安全性保障机制
-
-| 安全机制 | 实现方式 | 防护目标 |
-|---------|---------|---------|
-| **签名验证** | HMAC-SHA256 签名 | 防止 Token 被篡改（任何修改都会导致签名不匹配） |
-| **过期机制** | exp 字段设置 24h 有效期 | 降低 Token 泄露后的风险窗口 |
-| **密码哈希** | bcrypt (saltRounds=10) | 数据库泄露也不会暴露明文密码 |
-| **密钥隔离** | secret 仅存储在服务端 | 客户端无法伪造 Token |
-| **无状态设计** | 不存储 Session | 水平扩展友好，不依赖共享存储 |
-
-### 1.4 Token 存储方案对比
-
-| 方案 | 优点 | 缺点 | 适用场景 |
-|------|------|------|---------|
-| **localStorage**（本项目使用） | 实现简单，不随请求自动发送 | 存在 XSS 攻击风险 | 教学演示、低敏感度应用 |
-| **httpOnly Cookie** | 防 XSS（JS 无法读取） | 需防 CSRF | 生产环境推荐 |
-| **Authorization Header** | 移动端友好，跨域简单 | 需手动管理 | API 服务 |
-
-### 1.5 关键代码位置
-
-- **登录接口**：[server/controllers/authController.js:54-91](server/controllers/authController.js#L54-L91)
-- **JWT 中间件**：[server/middleware/auth.js:57-92](server/middleware/auth.js#L57-L92)
-- **Token 配置**：[server/config/db.js:16-21](server/config/db.js#L16-L21)
-- **前端 Token 管理**：[public/js/api.js:20-48](public/js/api.js#L20-L48)
+**关键代码位置**：[src/main/resources/static/js/request.js](src/main/resources/static/js/request.js)
 
 ---
 
-## （2）查询功能的前后端工作过程说明
+## 需求二：Spring Boot 3 + MyBatis Plus 订单 CRUD 实现
 
-### 2.1 商品列表查询 - 完整数据流
+### （1）实现思路
 
-以用户搜索"iPhone"并按价格排序为例，展示完整的前后端交互过程：
+**技术选型**：Spring Boot 3.5.0 + MyBatis Plus 3.5.11 + H2/MySQL
 
-#### 第一阶段：前端发起请求
-
+**订单模块架构**：
 ```
-用户操作：在搜索框输入"iPhone" → 选择"价格从低到高"排序 → 点击搜索
-
-前端执行 (public/js/pages/products.js):
-
-1. applyFilters() 函数收集所有筛选条件：
-   const keyword = document.getElementById('productSearch').value;  // "iPhone"
-   const category = document.getElementById('categoryFilter').value; // ""
-   const sortValue = document.getElementById('sortFilter').value;     // "price-asc"
-
-2. 拼接 URL Query String：
-   #/products?keyword=iPhone&sortBy=price&order=asc&page=1
-
-3. 触发路由导航 → renderProducts() 被调用
-   - 从 query 参数中提取 keyword, sortBy, order, page 等
-   - 调用 API.products.list(state)
-
-4. API 模块 (public/js/api.js) 封装 HTTP 请求：
-   GET /api/products?keyword=iPhone&sortBy=price&order=asc&page=1&pageSize=12
-   Headers: { "Content-Type": "application/json" }
+Controller (OrderController.java)
+    ↓ @RestController + @RequestMapping("/api/orders")
+Service (OrderService.java)
+    ↓ @Service + @Transactional
+Mapper (OrderMapper.java + OrderItemMapper.java)
+    ↓ MyBatis Plus BaseMapper + 自定义 SQL
+Entity (Order.java + OrderItem.java)
+    ↓ @TableName("orders") / @TableName("order_items")
 ```
 
-#### 第二阶段：后端接收与处理
+**CRUD 操作设计**：
+| 操作 | 接口 | 说明 |
+|------|------|------|
+| **C**reate | POST /api/orders | 事务：创建订单+明细+扣库存+清空购物车 |
+| **R**ead (列表) | GET /api/orders | 分页+状态筛选，LambdaQueryWrapper 构建条件 |
+| **R**ead (详情) | GET /api/orders/{id} | 查询订单+关联查询明细 |
+| **U**pdate | PUT /api/orders/{id}/cancel | 事务：更新状态+恢复库存 |
+| **D**elete | - | 本项目不支持删除，通过取消实现 |
 
-```
-服务端处理 (server/controllers/productController.js):
+### （2）表结构 SQL
 
-1. Express 路由分发：
-   GET /api/products → productController.list()
+```sql
+-- 订单表
+CREATE TABLE IF NOT EXISTS orders (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    order_no VARCHAR(30) NOT NULL UNIQUE,
+    total_amount DECIMAL(10, 2) NOT NULL,
+    status VARCHAR(20) DEFAULT 'pending'
+        CHECK (status IN ('pending','paid','shipped','completed','cancelled')),
+    address VARCHAR(255) DEFAULT '',
+    remark VARCHAR(500) DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 
-2. 参数提取与校验：
-   page     = Math.max(1, parseInt(req.query.page) || 1);      // 1
-   pageSize = Math.min(50, Math.max(1, parseInt(req.query.pageSize) || 12)); // 12
-   keyword  = req.query.keyword.trim();                          // "iPhone"
-   sortBy   = 'price' (白名单校验通过)
-   order    = 'ASC'  (白名单校验通过)
+-- 订单明细表
+CREATE TABLE IF NOT EXISTS order_items (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    order_id BIGINT NOT NULL,
+    product_id BIGINT NOT NULL,
+    product_name VARCHAR(200) NOT NULL,   -- 快照商品名称
+    product_price DECIMAL(10, 2) NOT NULL, -- 快照商品价格
+    quantity INT NOT NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+);
 
-3. 动态构建 SQL（参数化查询，防 SQL 注入）：
-   
-   -- 查询总数（用于分页计算）
-   SELECT COUNT(*) as total FROM products p
-   WHERE 1=1
-     AND (p.name LIKE '%iPhone%' OR p.description LIKE '%iPhone%')
-   
-   -- 查询当前页数据
-   SELECT p.*, c.name as category_name
-   FROM products p
-   LEFT JOIN categories c ON p.category_id = c.id
-   WHERE 1=1
-     AND (p.name LIKE '%iPhone%' OR p.description LIKE '%iPhone%')
-   ORDER BY p.price ASC
-   LIMIT 12 OFFSET 0
-
-4. 执行查询：
-   ┌─────────────────────────────────────┐
-   │ db.prepare(countSql).get('%iPhone%') │ → { total: 1 }
-   │ db.prepare(dataSql).all('%iPhone%')  │ → [{ id:1, name:"iPhone 15...", ... }]
-   └─────────────────────────────────────┘
-
-5. 包装响应：
-   {
-     code: 200,
-     message: "success",
-     data: {
-       list: [...],           // 商品数组
-       pagination: {
-         total: 1,            // 总记录数
-         page: 1,             // 当前页
-         pageSize: 12,        // 每页数量
-         totalPages: 1        // 总页数
-       }
-     }
-   }
+-- 索引
+CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
 ```
 
-#### 第三阶段：前端渲染
+完整 SQL 见：[src/main/resources/db/schema.sql](src/main/resources/db/schema.sql)
 
-```
-前端处理响应:
+### （3）接口代码（关键片段）
 
-1. 解析 JSON 响应：
-   const res = await API.products.list(state);
-   const products = res.data.list;          // 商品数组
-   const pagination = res.data.pagination;  // 分页信息
+```java
+// 创建订单（事务保证一致性）
+@Transactional
+public Map<String, Object> createOrder(String address, String remark) {
+    // 1. 查询购物车 → 2. 校验库存 → 3. 创建订单 → 4. 创建明细
+    // → 5. 扣减库存 → 6. 清空购物车 → 全部成功或全部回滚
+    Order order = new Order();
+    order.setOrderNo(generateOrderNo());  // 202606141512041234
+    order.setTotalAmount(totalAmount);
+    orderMapper.insert(order);
+    // ... 明细、库存操作
+}
 
-2. 渲染商品卡片网格：
-   <div class="product-grid">
-     <div class="product-card" onclick="...">
-       <div class="product-image">📱</div>
-       <div class="product-info">
-         <h3>iPhone 15 Pro Max</h3>
-         <span class="product-price">¥9999.00</span>
-         <span class="product-sales">已售 256</span>
-       </div>
-     </div>
-   </div>
-
-3. 渲染搜索结果摘要：
-   "共找到 1 件商品，关键词"iPhone""
-
-4. 绑定分页控件事件（本例只有1页，不显示分页）
-```
-
-### 2.2 安全性保障 - SQL 注入防护
-
-所有用户输入通过**参数化查询**（Prepared Statement）处理，而非字符串拼接：
-
-```javascript
-// ✅ 安全做法：参数化查询
-const sql = 'SELECT * FROM products WHERE name LIKE ?';
-db.prepare(sql).get(`%${keyword}%`);  // keyword 被当作数据，而非 SQL 代码
-
-// ❌ 危险做法：字符串拼接（本项目绝不使用）
-const sql = `SELECT * FROM products WHERE name LIKE '%${keyword}%'`;
-// 如果 keyword = "'; DROP TABLE products; --"，则数据库被删除
+// 订单列表（分页+筛选）
+public PageResult<Order> getOrders(String status, long page, long pageSize) {
+    LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<>();
+    wrapper.eq(Order::getUserId, userId);          // 用户隔离
+    if (status != null) wrapper.eq(Order::getStatus, status); // 状态筛选
+    wrapper.orderByDesc(Order::getCreatedAt);       // 按时间倒序
+    // 手动分页：COUNT + LIMIT/OFFSET
+}
 ```
 
-### 2.3 参数白名单校验
+### （4）测试报告
 
-排序字段和排序方向使用白名单机制，防止注入：
+| 测试项 | 接口 | 预期 | 实际 | 状态 |
+|--------|------|------|------|------|
+| 商品列表分页 | GET /api/products?page=1&pageSize=3 | 返回3条 | 返回3条，total=12 | ✅ |
+| 商品第2页 | GET /api/products?page=2&pageSize=3 | 不同3条 | 不同3条商品 | ✅ |
+| 分类筛选 | GET /api/products?category=1 | 电子类4件 | total=4 | ✅ |
+| 用户登录 | POST /api/auth/login | 返回JWT | Token获取成功 | ✅ |
+| 添加购物车 | POST /api/cart | 已添加 | "已添加到购物车" | ✅ |
+| 创建订单 | POST /api/orders | 订单创建 | 订单号+金额正确 | ✅ |
+| 订单列表 | GET /api/orders | 分页列表 | total=1, 状态pending | ✅ |
+| 统一格式 | 全部接口 | {code,message,data} | 格式统一 | ✅ |
 
-```javascript
-// server/controllers/productController.js:63-64
-const sortBy = ['price', 'sales', 'created_at', 'name'].includes(req.query.sortBy)
-  ? req.query.sortBy
-  : 'id';  // 不在白名单则使用默认值
-const order = req.query.order === 'asc' ? 'ASC' : 'DESC';  // 仅接受 asc/desc
+---
+
+## 需求三：登录验证 + 订单查询前后端交互
+
+### （1）登录验证原理说明
+
+**JWT Token 认证流程**：
+
 ```
-
-### 2.4 创建订单的完整数据流
-
-```
-POST /api/orders + Token → 创建订单
-
 客户端                                    服务端
   │                                         │
-  │  1. 用户点击"提交订单"                    │
-  │     - 收集收货地址                       │
-  │     - 发送 POST /api/orders              │
-  │ ────────────────────────────────────>   │
-  │                                         │  2. authMiddleware 验证 Token
-  │                                         │     → req.user = { userId: 1 }
+  │  POST /api/auth/login                   │
+  │  { username, password }                 │
+  │ ──────────────────────────────────>    │
+  │                                         │ 1. 查询用户（MyBatis Plus LambdaQueryWrapper）
+  │                                         │ 2. BCryptPasswordEncoder.matches() 验证密码
+  │                                         │ 3. JwtUtils.generateToken(userId, username)
+  │                                         │    - Header: { alg: "HS384", typ: "JWT" }
+  │                                         │    - Payload: { userId, username, iat, exp }
+  │                                         │    - Signature: HMAC-SHA384(base64(Header).base64(Payload), secret)
+  │  { token: "eyJ...", user: {...} }      │
+  │ <──────────────────────────────────    │
   │                                         │
-  │                                         │  3. 查询用户购物车
-  │                                         │     SELECT ... FROM cart_items
-  │                                         │     WHERE user_id = 1
+  │  localStorage.setItem('auth_token', token)
   │                                         │
-  │                                         │  4. 校验购物车不为空 ✓
-  │                                         │
-  │                                         │  5. 校验所有商品库存充足 ✓
-  │                                         │
-  │                                         │  6. 事务开始 (BEGIN TRANSACTION)
-  │                                         │     ├─ INSERT INTO orders ...
-  │                                         │     ├─ INSERT INTO order_items ...
-  │                                         │     ├─ UPDATE products SET stock = stock - ?
-  │                                         │     ├─ UPDATE products SET sales = sales + ?
-  │                                         │     └─ DELETE FROM cart_items WHERE user_id = 1
-  │                                         │     事务提交 (COMMIT)
-  │                                         │
-  │  7. 返回订单信息                          │
-  │ <────────────────────────────────────  │
-  │                                         │
-  │  8. 显示订单成功页面                      │
-  │  9. 跳转到订单详情                        │
+  │  GET /api/orders                        │
+  │  Authorization: Bearer eyJ...          │
+  │ ──────────────────────────────────>    │
+  │                                         │ JwtInterceptor.preHandle():
+  │                                         │ 1. 提取 Authorization 头
+  │                                         │ 2. 拆分 "Bearer <token>"
+  │                                         │ 3. JwtUtils.parseToken(token)
+  │                                         │    - 签名验证：HMAC-SHA384 比对
+  │                                         │    - 过期验证：exp 与当前时间比较
+  │                                         │ 4. UserContext.setUserId(decoded.userId)
+  │                                         │ 5. return true (放行)
+  │  { code: 200, data: { list: [...] } }  │
+  │ <──────────────────────────────────    │
 ```
 
-### 2.5 事务保证数据一致性
+**安全性保障机制**：
+- **签名验证**：HMAC-SHA384 签名，任何篡改导致验证失败
+- **过期机制**：Token 24小时后自动失效
+- **密码哈希**：BCrypt (cost=10)，数据库不存明文
+- **密钥隔离**：secret 仅服务端持有
+- **无状态设计**：不存储 Session，天然支持水平扩展
 
-订单创建使用数据库事务，确保以下操作**全部成功或全部回滚**：
+### （2）查询功能前后端工作过程说明
+
+**分页查询完整数据流（以"第2页，每页3件"为例）**：
 
 ```
-BEGIN TRANSACTION
-  ① 创建订单记录      → orders 表
-  ② 创建订单明细      → order_items 表（快照商品名称和价格）
-  ③ 扣减商品库存      → UPDATE products SET stock = stock - n
-  ④ 增加商品销量      → UPDATE products SET sales = sales + n
-  ⑤ 清空购物车        → DELETE FROM cart_items
-COMMIT
+前端操作：
+  用户点击"第2页" → applyFilters() → URL变为 #/products?page=2&pageSize=3
+  → renderProducts() 被调用 → API.products.list({page:2, pageSize:3})
+  → request('/products?page=2&pageSize=3')
+  → GET http://localhost:8080/api/products?page=2&pageSize=3
 
-若任何一步失败 → ROLLBACK（回滚所有操作）
+后端处理：
+  ProductController.list(page=2, pageSize=3, ...)
+  → ProductService.list(keyword=null, category=null, sortBy="id", order="desc", page=2, pageSize=3)
+  → LambdaQueryWrapper<Product> wrapper;
+  → long total = productMapper.selectCount(wrapper);     // SELECT COUNT(*)
+  → wrapper.last("ORDER BY id DESC LIMIT 3 OFFSET 3");  // 手动分页
+  → List<Product> list = productMapper.selectList(wrapper); // 第4-6条数据
+  → PageResult.of(list, total=12, page=2, pageSize=3)
+
+前端渲染：
+  { list: [商品4, 商品5, 商品6], pagination: { total: 12, page: 2, totalPages: 4 } }
+  → 渲染3张商品卡片 + 分页控件(页码1 2 3 4)
+  → 每次翻页 = 一次独立 HTTP 请求 = 一次独立 DB 查询
 ```
 
 ---
 
-## （3）完成本任务的所有 AI 决策与推理过程
+## 需求四：AI 决策记录
 
-以下记录了 AI 在完成本任务过程中的关键技术决策和推理过程：
+以下为完成本任务的完整 AI 决策过程：
 
-### 决策 1：技术栈选型
-- **问题**：选择什么后端框架和数据库？
-- **推理**：需要零配置、开箱即用的方案。Express 是最流行的 Node.js 框架，生态完善。SQLite 是嵌入式数据库，无需安装 MySQL/PostgreSQL 服务。JWT 是无状态认证的标准方案。
-- **决策**：Node.js + Express + SQLite + JWT。纯 JS 全栈方案。
+### 决策1：四个需求能否合并？
+- **问题**：四个简答题是否合并为一个统一成品？
+- **推理**：需求覆盖前端请求工具、后端Spring Boot CRUD、JWT认证、远程仓库，它们共同构成一个完整的电商项目。分别做会造成重复和割裂。
+- **决策**：合并为一个统一的 Spring Boot 3 + 静态前端项目。
 
-### 决策 2：数据库驱动选择
-- **问题**：better-sqlite3 vs sql.js？
-- **推理**：better-sqlite3 是同步 API，性能更好，但需要原生 C++ 编译（node-gyp），在 Windows 环境缺少 VS C++ 工具时安装失败。sql.js 是 SQLite 编译到 WebAssembly 的纯 JS 实现，零原生依赖，跨平台兼容。
-- **决策**：初始选择 better-sqlite3，安装失败后切换为 sql.js，编写适配层保持 API 兼容。
+### 决策2：Spring Boot 版本选择
+- **问题**：用哪个 Spring Boot 版本？
+- **推理**：JDK 25 是最新的 LTS 版本，Spring Boot 3.5.0 是其匹配的最新版。
+- **决策**：Spring Boot 3.5.0 + JDK 25。
 
-### 决策 3：前端架构
-- **问题**：React/Vue 框架 vs 原生 JS？
-- **推理**：框架需要构建工具链（Webpack/Vite），增加项目复杂度。原生 JS SPA 方案更适合演示和教学，零构建步骤，直接运行。
-- **决策**：Vanilla JS SPA，基于 Hash 路由，模块化组织。
+### 决策3：数据库选择
+- **问题**：如何保证零配置可运行？
+- **推理**：MySQL 需要额外安装配置。H2 是内嵌数据库，支持 MySQL 兼容模式，零配置启动，同时保留 MySQL profile 用于生产。
+- **决策**：开发环境使用 H2（MySQL 兼容模式），生产可切换 MySQL。
 
-### 决策 4：项目结构
-- **问题**：如何组织代码结构？
-- **推理**：需要遵循工程化规范，分层架构：路由层（routes）→ 控制器层（controllers）→ 模型层（models）。前端按功能拆分页面组件和通用组件。
-- **决策**：标准 MVC 分层，前后端分离。
+### 决策4：分页实现方式
+- **问题**：MyBatis Plus PaginationInnerInterceptor 不可用怎么办？
+- **推理**：在 MyBatis Plus 3.5.11 中，`PaginationInnerInterceptor` 类已被移除。改用手动分页：先 `selectCount()` 获取总数，再通过 `wrapper.last("LIMIT ? OFFSET ?")` 实现分页查询。
+- **决策**：手动分页，不依赖分页插件。
 
-### 决策 5：API 响应格式
-- **问题**：如何统一 API 返回格式？
-- **推理**：统一的响应格式便于前端统一处理错误和成功状态。
-- **决策**：统一 `{ code, message, data }` 格式，code 使用 HTTP 状态码。
+### 决策5：前端 request.js 设计
+- **问题**：如何设计独立的请求工具？
+- **推理**：需要统一管理 Token 注入、错误拦截、请求序列化。分为三层：TokenManager（存储层）→ request()（核心函数）→ API（业务接口集合）。
+- **决策**：全局 request.js 模块，暴露 TokenManager、API 对象。
 
-### 决策 6：SQL 注入防护
-- **问题**：如何防止 SQL 注入？
-- **推理**：参数化查询是最有效的防注入方案，所有用户输入通过占位符传入而非字符串拼接。排序字段使用白名单校验。
-- **决策**：全部使用 Prepared Statement + 白名单校验。
+### 决策6：BCrypt 实现选择
+- **问题**：如何实现密码加密？
+- **推理**：完整的 Spring Security 会引入复杂的认证链，与 JWT 无状态认证可能冲突。`spring-security-crypto` 是独立模块，只提供加密功能。
+- **决策**：使用 `spring-security-crypto` 独立模块，避免引入完整 Spring Security。
 
-### 决策 7：前端 Token 存储
-- **问题**：Token 存储在哪里？
-- **推理**：localStorage 最简单，适合教学演示。生产环境推荐 httpOnly Cookie。
-- **决策**：localStorage + Authorization Header。
+### 决策7：统一响应格式
+- **问题**：API 返回格式如何统一？
+- **推理**：统一的 `{ code, message, data }` 格式便于前端统一处理。
+- **决策**：所有接口返回 `Result<T>`，分页返回 `Result<PageResult<T>>`。
 
-### 决策 8：AI 提问策略
-- **问题**：是否需要向用户确认技术方案？
-- **推理**：用户给出了明确的功能需求，且项目从零开始，技术选型属于工程决策范畴。用户期望一个完整可运行的项目。
-- **决策**：不做过多询问，直接实施最优方案。用户如有不同偏好可以后续调整。
+### 决策8：订单商品快照
+- **问题**：订单明细存储什么？
+- **推理**：商品名称和价格会变化，订单必须快照下单时的数据，否则历史订单信息失真。
+- **决策**：`order_items` 表存储 `product_name` 和 `product_price` 快照字段。
 
 ---
 
-## （4）项目启动与验证
+## 项目仓库
 
-### 安装与运行
+**GitHub**: https://github.com/AAAgks/-.git
 
+**启动命令**:
 ```bash
-# 1. 进入项目目录
-cd 电商
-
-# 2. 安装依赖（纯 JS，无需编译环境）
-npm install
-
-# 3. 启动服务
-npm start
-
-# 4. 打开浏览器访问
-# http://localhost:3000
+git clone https://github.com/AAAgks/-.git
+cd -
+mvn clean package -DskipTests
+java -jar target/ecommerce-platform-1.0.0.jar
+# 访问 http://localhost:8080
 ```
-
-### 测试账号
-
-- **用户名**：`testuser`
-- **密码**：`123456`
-
-### API 测试结果（自动化验证通过）
-
-| 测试项 | 接口 | 结果 |
-|--------|------|------|
-| 用户登录 | POST /api/auth/login | ✅ 返回 JWT Token |
-| 商品列表搜索 | GET /api/products?keyword=iPhone | ✅ 找到 1 件 |
-| 获取当前用户 | GET /api/auth/me | ✅ 返回用户信息 |
-| 添加购物车 | POST /api/cart | ✅ 已添加到购物车 |
-| 查看购物车 | GET /api/cart | ✅ 2 件，¥19998 |
-| 创建订单 | POST /api/orders | ✅ 订单创建成功 |
-| 订单列表 | GET /api/orders | ✅ 1 个订单 |
-| 商品分类 | GET /api/products/categories/all | ✅ 5 个分类 |
