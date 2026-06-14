@@ -1,0 +1,19 @@
+{
+  "name": "ecommerce-platform",
+  "version": "1.0.0",
+  "description": "电商购物平台 - 含用户登录(token验证)、商品浏览、购物车、订单管理",
+  "main": "server/app.js",
+  "scripts": {
+    "start": "node server/app.js",
+    "dev": "node server/app.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.0",
+    "jsonwebtoken": "^9.0.2",
+    "sql.js": "^1.12.0"
+  },
+  "keywords": ["ecommerce", "jwt", "express", "sqlite"],
+  "license": "MIT"
+}
